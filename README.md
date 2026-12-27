@@ -1,0 +1,63 @@
+# challenge.aprkim.com
+
+Copy of [aprkim/challenge](https://github.com/aprkim/challenge) published at challenge.aprkim.com. Both sites use the same Firestore data. Make changes in aprkim/challenge and copy them here; only `CNAME` differs.
+
+Mobile-first check-in app for community challenges. Static HTML/CSS/JS with no build step, hosted on **GitHub Pages**. Data lives in **Firestore in its own Firebase project, `lihallc-challenge`** (free Spark plan), with anonymous sign-in.
+
+- `/exercise/3`: a challenge from `challenges.json`. Numeric slugs have no leading zeros; `/exercise/03` and `/exercise/003` redirect to `/exercise/3`.
+- `/exercise`: redirects to the current challenge (the latest one that has started, else the next one to start)
+- `/`: redirects to `/exercise`
+- `/notify/`: email signup for upcoming challenges. Visitors tick 운동, 영어 or both. `?c=exercise` or `?c=english` preselects one; `utm_*` params are saved with the signup.
+- `/unsubscribe/?t=<token>`: one-click unsubscribe, linked from every email.
+
+GitHub Pages has no URL rewrites, so `404.html` is a copy of `index.html` and serves every route. Keep the two files identical; `npm test` checks this.
+
+## Go live (one time)
+
+1. **Firestore rules**: in the Firebase console, open the lihallc-challenge project → Firestore → **Rules**. Replace everything with the contents of `firestore.rules` and click **Publish**. Or, from this repo, run `npm run deploy:rules`.
+2. **GitHub Pages**: in the repo's Settings → Pages, choose "Deploy from a branch", `main`, `/ (root)`. The `CNAME` file already says `challenge.lihallc.com`.
+3. **DNS**: wherever lihallc.com's DNS is managed, add a CNAME record `challenge` → `aprkim.github.io`. Then tick "Enforce HTTPS" in Pages once the certificate is issued.
+
+## Launching the next challenge
+
+Share `challenge.lihallc.com/exercise` with the group. It always opens the current challenge, so the link never changes.
+
+
+Add an entry to `challenges.json` with slug `"4"` and its title and dates, then push. `/exercise/4` works right away, and `/exercise` switches to it on its start date. Each challenge's data sits under its own key (`exercise-4`), so nothing carries over.
+
+Add `"hidden": true` to an entry to keep it reachable by its URL (e.g. `/exercise/test` for trying things out) without `/exercise` ever sending people there.
+
+## Data
+
+`challenges/{category}-{slug}/participants/{lowercased name}` → `{ name, createdAt, dates: ['2026-11-20', …] }`
+
+- **Names**: the lowercased name is the document id, so names are unique per challenge regardless of case. The rules enforce this.
+- **Check-ins**: added and removed with `arrayUnion` / `arrayRemove`, which are idempotent and safe from two devices at once. The rules allow at most one new well-formed date per write and nothing else to change. Dates outside the challenge are never counted.
+- **Identity**: no login. The participant id is stored in `localStorage` per challenge. "Not you?" clears it.
+- **Today**: taken from the viewer's local date, so Korea and the US each see their own today.
+- **Saving**: optimistic, through Firestore's local writes. If the server rejects a write, the SDK reverts it and a toast appears. The Everyone screen updates live.
+
+## Email list
+
+`subscribers/{random token}` → `{ email, categories: ['exercise','english'], source: { page, utm_* }, consentAt, unsubscribed, participant?, unsubscribedAt? }`
+
+- The token is made on the visitor's device and is the unsubscribe link. The rules let anyone create a row and set `unsubscribed: true` on a token they hold, and let nobody read, list, edit or delete, so addresses are only readable from the Firebase console or an Admin SDK script.
+- The same address can sign up twice (the site can't read the list to check). Dedupe by email when sending, and treat an address as unsubscribed if any of its rows is.
+- **After changing `firestore.rules`, publish them** (step 1 of "Go live"). Until the `subscribers` rules are published, signups are rejected.
+
+## Development
+
+```bash
+npm run dev
+```
+Serves the app at http://localhost:8080 against production Firestore.
+
+```bash
+npm test
+```
+Unit tests for the calendar logic and the page files.
+
+```bash
+npm run e2e
+```
+`npm run e2e:notify` does the same for `/notify/` and `/unsubscribe/`. Both run two emulated phones against the Firebase emulators, using the real SDK and `firestore.rules`. Needs `firebase-tools` and Playwright. The emulators use a `demo-` project, so tests never touch production. If gstatic.com is blocked, set `FIREBASE_SDK_DIR` to `node_modules/firebase` from `firebase@10.12.5`.

@@ -1,0 +1,85 @@
+rules_version = '2';
+// Firestore rules for the lihallc-challenge project (challenge.lihallc.com).
+// This file is the source of truth. Deploy with: firebase deploy --only firestore:rules
+// or paste the whole file into Firebase console → Firestore → Rules → Publish.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // challenges/{category-slug}/participants/{lowercased name}
+    //   { name, createdAt, dates: ['YYYY-MM-DD', ...] }
+    // No login: visitors are anonymous Firebase users. Anyone in can read the board,
+    // join once per name, and add or remove check-in dates. Nobody can rename or delete.
+    match /challenges/{challengeKey}/participants/{pid} {
+      function validName(n) {
+        return n is string && n.size() >= 1 && n.size() <= 20 && n == n.trim();
+      }
+      // Dates this write adds (arrayUnion adds at most one; arrayRemove adds none).
+      function added() {
+        return request.resource.data.dates.removeAll(resource.data.dates);
+      }
+
+      allow read: if request.auth != null;
+
+      allow create: if request.auth != null
+        && challengeKey.matches('^[a-z0-9]+-[a-z0-9]+$')
+        && request.resource.data.keys().hasOnly(['name', 'createdAt', 'dates'])
+        && validName(request.resource.data.name)
+        && pid == request.resource.data.name.lower()
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.dates == [];
+
+      allow update: if request.auth != null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['dates'])
+        && request.resource.data.dates is list
+        && request.resource.data.dates.size() <= 100
+        && (added().size() == 0
+            || (added().size() == 1
+                && added()[0] is string
+                && added()[0].matches('^20[0-9]{2}-[01][0-9]-[0-3][0-9]$')));
+
+      allow delete: if false;
+    }
+    // subscribers/{token}: the email list.
+    //   { email, categories, source, consentAt, unsubscribed, participant?, unsubscribedAt? }
+    // The id is a random token. Anyone can sign up and anyone holding a token can
+    // unsubscribe it. Nobody can read, list, edit or delete through the site; the list is
+    // read only by the owner's scripts (Admin SDK, which bypasses these rules).
+    match /subscribers/{token} {
+      function str(m, k) {
+        return m.get(k, '') is string && m.get(k, '').size() <= 120;
+      }
+      function validSource(s) {
+        return s is map
+          && s.keys().hasOnly(['page', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'])
+          && str(s, 'page') && str(s, 'utm_source') && str(s, 'utm_medium')
+          && str(s, 'utm_campaign') && str(s, 'utm_content') && str(s, 'utm_term');
+      }
+
+      allow read: if false;
+
+      allow create: if request.auth != null
+        && token.matches('^[a-f0-9]{32}$')
+        && request.resource.data.keys().hasAll(['email', 'categories', 'source', 'consentAt', 'unsubscribed'])
+        && request.resource.data.keys().hasOnly(['email', 'categories', 'source', 'consentAt', 'unsubscribed', 'participant'])
+        && request.resource.data.email is string
+        && request.resource.data.email.size() <= 254
+        && request.resource.data.email == request.resource.data.email.lower()
+        && request.resource.data.email.matches('^[^@ ]+@[^@ ]+[.][^@ ]{2,}$')
+        && request.resource.data.categories is list
+        && request.resource.data.categories.size() >= 1
+        && request.resource.data.categories.size() <= 2
+        && request.resource.data.categories.hasOnly(['exercise', 'english'])
+        && validSource(request.resource.data.source)
+        && request.resource.data.consentAt == request.time
+        && request.resource.data.unsubscribed == false
+        && str(request.resource.data, 'participant');
+
+      allow update: if request.auth != null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['unsubscribed', 'unsubscribedAt'])
+        && request.resource.data.unsubscribed == true
+        && request.resource.data.unsubscribedAt == request.time;
+
+      allow delete: if false;
+    }
+  }
+}
