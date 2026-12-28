@@ -46,7 +46,7 @@ try {
   assert.ok(await p.isChecked('input[value=exercise]'));
   assert.ok(await p.isChecked('input[value=english]'));
   assert.equal(await p.locator('#consent, .choice').count(), 0); // same form as the hub: no checkbox
-  assert.equal(await p.textContent('.consent-note'), '알림 받기를 누르면챌린지 소식 이메일 수신에 동의합니다.');
+  assert.equal(await p.textContent('.consent-note'), '알림 받기를 누르면 챌린지 소식 이메일 수신에\u00a0동의합니다.');
   assert.equal(await p.textContent('.lead'), '받고 싶은 소식을 골라 주세요.');
   assert.equal((await p.textContent('.card-note')).replace(/\u00a0/g, ' '), '챌린지 소식만 보내요. 한 시즌에 많아야 세 번.');
   assert.equal(await p.locator('.card-note').evaluate((e) => Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight))), 1);
@@ -159,7 +159,18 @@ try {
   await u.goto(`${BASE}/unsubscribe/?t=${'0'.repeat(32)}`);
   await u.getByText('링크를 확인해 주세요.').waitFor();
   await u.goto(`${BASE}/unsubscribe/`);
-  await u.getByText('메일에서 수신거부할 수 있어요.').waitFor(); // arriving from the footer link
+  // Arriving from the footer link, with no token: enter the address instead.
+  await u.getByText('이메일 주소를 넣으면 챌린지 소식 메일을 더 보내지 않아요.').waitFor();
+  await u.click('#submit');
+  assert.equal(await u.textContent('#error'), '이메일 주소를 확인해 주세요.');
+  await u.fill('#email', ' Minji@Example.com ');
+  await u.click('#submit');
+  await u.getByText('수신 거부됐어요.').waitFor();
+  assert.ok(await u.locator('#form').isHidden());
+  const after = (await adminList()).filter((r) => r.f.email.stringValue === 'minji@example.com');
+  assert.equal(after.length, 2); // the signup, untouched, plus a row that says unsubscribed
+  assert.deepEqual(after.map((r) => r.f.unsubscribed.booleanValue).sort(), [false, true]);
+
   step('unknown or missing token shows a clear message');
 
   for (const [page, path] of [[p, '/notify/'], [u, `/unsubscribe/?t=${token}`]]) {
